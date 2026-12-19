@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AusEvol Pro Web — Моделирование микроструктуры и свойств стали</title>
+  <link rel="stylesheet" href="/static/style.css?v=20261218_13" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">Ae</div>
+      <div>
+        <h1>AusEvol Pro <span class="tag">Web Server</span></h1>
+        <p class="subtitle">Расчёт фазовых превращений аустенита, микроструктуры и механических свойств стали</p>
+      </div>
+    </div>
+    <div class="toolbar">
+      <select id="presetSelect" title="Выбрать марку стали">
+        <option value="">— Загрузить пресет стали —</option>
+      </select>
+      <button class="btn btn-secondary" id="btnSavePreset" title="Сохранить текущий химсостав и параметры как пресет">+ Пресет</button>
+      <button class="btn btn-secondary hidden" id="btnDeletePreset" title="Удалить выбранный пользовательский пресет">Удалить пресет</button>
+      <button class="btn btn-secondary" id="btnLoadJson" title="Открыть проект JSON">Открыть JSON</button>
+      <button class="btn btn-secondary" id="btnSaveJson" title="Сохранить проект JSON">Сохранить JSON</button>
+      <button class="btn btn-secondary" id="btnExportCsv" disabled>Экспорт CSV</button>
+      <button class="btn btn-secondary" id="btnPrint">Печать отчёта</button>
+      <input type="file" id="fileJsonInput" accept=".json" hidden />
+      <input type="file" id="fileTxtInput" accept=".txt,.csv" hidden />
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- LEFT: INPUTS -->
+    <aside class="panel inputs-panel">
+      <section class="card">
+        <div class="card-head">
+          <h2>1. Химический состав (мас. %)</h2>
+          <div class="crit-badges" id="liveCrit">
+            <span title="Температура Ae1">Ae1: <b id="liveAe1">—</b>°C</span>
+            <span title="Температура Ae3">Ae3: <b id="liveAe3">—</b>°C</span>
+            <span title="Температура Ms">Ms: <b id="liveMs">—</b>°C</span>
+          </div>
+        </div>
+        <div class="chem-grid" id="chemGrid"></div>
+      </section>
+
+      <section class="card">
+        <h2>2. Исходное зерно и режим охлаждения</h2>
+        <div class="field-row">
+          <label for="inputDau">Исходный размер зерна аустенита D<sub>γ0</sub> (мкм)</label>
+          <input type="number" id="inputDau" value="300" min="5" max="1000" step="1" />
+        </div>
+
+        <div class="mode-tabs">
+          <button class="mode-btn active" data-mode="cooling_rate">Постоянная скорость</button>
+          <button class="mode-btn" data-mode="schedule">Таблица Время–Темп.</button>
+        </div>
+
+        <div id="modeCoolingRate" class="mode-pane">
+          <div class="grid-3">
+            <div class="field-row">
+              <label for="inputStartT">T<sub>нач</sub> (°C)</label>
+              <input type="number" id="inputStartT" value="950" min="300" max="1450" step="5" />
+            </div>
+            <div class="field-row">
+              <label for="inputEndT">T<sub>кон</sub> (°C)</label>
+              <input type="number" id="inputEndT" value="20" min="-50" max="1000" step="5" />
+            </div>
+            <div class="field-row">
+              <label for="inputCR">Скорость (°C/с)</label>
+              <input type="number" id="inputCR" value="5.0" min="0.05" max="500" step="0.5" />
+            </div>
+          </div>
+        </div>
+
+        <div id="modeSchedule" class="mode-pane hidden">
+          <div class="sched-actions">
+            <button class="btn btn-sm" id="btnAddPoint">+ Точка</button>
+            <button class="btn btn-sm" id="btnLoadTxt">Загрузить .txt</button>
+          </div>
+          <div class="table-wrap small-table">
+            <table id="schedTable">
+              <thead>
+                <tr><th>Время, с</th><th>Темп., °C</th><th></th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="preview-chart-wrap">
+          <canvas id="schedulePreviewChart" height="120"></canvas>
+        </div>
+
+        <button class="btn btn-primary btn-run" id="btnRun">
+          <span id="runLabel">Рассчитать микроструктуру и свойства</span>
+          <span id="runSpinner" class="spinner hidden"></span>
+        </button>
+        <div id="statusBar" class="status-bar">Готов к расчёту</div>
+      </section>
+    </aside>
+
+    <!-- RIGHT: RESULTS -->
+    <section class="panel results-panel">
+      <div class="tabs-nav">
+        <button class="tab-btn active" data-tab="tabSummary">Сводка и таблицы</button>
+        <button class="tab-btn" data-tab="tabCharts">Графики кинетики</button>
+        <button class="tab-btn" data-tab="tabCct">ССТ диаграмма</button>
+        <button class="tab-btn" data-tab="tabRealCct">Реальное ССТ</button>
+        <button class="tab-btn" data-tab="tabCompare">Сравнение</button>
+        <button class="tab-btn" data-tab="tabJmatPro">Сравнение с JMatPro</button>
+        <button class="tab-btn" data-tab="tabKcv">Ударная вязкость (KCV)</button>
+        <button class="tab-btn" data-tab="tabData">Таблица по шагам</button>
+      </div>
+
+      <div id="emptyState" class="empty-state">
+        <div class="empty-icon">🔬</div>
+        <h3>Задайте состав и режим охлаждения</h3>
+        <p>Нажмите <b>«Рассчитать микроструктуру и свойства»</b>, чтобы получить фазовый состав, кинетику распада аустенита, твёрдость, прочность и сериальную кривую ударной вязкости.</p>
+      </div>
+
+      <div id="resultsContent" class="hidden">
+        <!-- TAB 1: SUMMARY -->
+        <div id="tabSummary" class="tab-pane active">
+          <div class="kpi-grid" id="kpiGrid"></div>
+
+          <div class="two-col">
+            <div class="card">
+              <h3>Состав конечной микроструктуры</h3>
+              <div class="pie-wrap">
+                <canvas id="phasePieChart" height="220"></canvas>
+              </div>
+              <table class="data-table" id="phaseTable">
+                <thead><tr><th>Фаза / Составляющая</th><th>Доля, %</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+
+            <div class="card">
+              <h3>Температуры превращений и размеры</h3>
+              <table class="data-table" id="tempsTable">
+                <thead><tr><th>Параметр</th><th>Значение</th></tr></thead>
+                <tbody></tbody>
+              </table>
+
+              <h3 style="margin-top:16px;">Механические свойства и твёрдость</h3>
+              <table class="data-table" id="mechTable">
+                <thead><tr><th>Показатель</th><th>Значение</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: KINETICS CHARTS -->
+        <div id="tabCharts" class="tab-pane hidden">
+          <div class="card">
+            <div class="chart-controls">
+              <label>Ось X:
+                <select id="kinXAxis">
+                  <option value="t">Время (с)</option>
+                  <option value="temp_c">Температура (°C)</option>
+                </select>
+              </label>
+              <label>Ось Y2 (правая):
+                <select id="kinY2Axis">
+                  <option value="temp_c">Температура (°C)</option>
+                  <option value="c_au">Углерод в аустените (%)</option>
+                  <option value="none">Скрыть</option>
+                </select>
+              </label>
+            </div>
+            <div class="chart-box chart-box-lg">
+              <canvas id="kineticsChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Изменение доли всех фаз от температуры (сумма = 100%)</h3>
+            <div class="chart-box chart-box-md">
+              <canvas id="phaseTempChart"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: KCV -->
+        <div id="tabKcv" class="tab-pane hidden">
+          <div class="two-col">
+            <div class="card">
+              <h3>Сериальная кривая ударной вязкости KCV(T)</h3>
+              <div class="chart-box">
+                <canvas id="kcvChart" height="300"></canvas>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Таблица значений KCV</h3>
+              <table class="data-table" id="kcvTable">
+                <thead><tr><th>Температура, °C</th><th>KCV, Дж/см²</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: DATA TABLE -->
+        <div id="tabData" class="tab-pane hidden">
+          <div class="card">
+            <div class="card-head">
+              <h3>Пошаговые данные кинетики распада аустенита</h3>
+              <span id="rowCount" class="muted"></span>
+            </div>
+            <div class="step-filter-bar">
+              <label>Макс. T (°C): <input type="number" id="stepTMax" step="10" /></label>
+              <label>Мин. T (°C): <input type="number" id="stepTMin" step="10" /></label>
+              <label>Кол-во шагов: <input type="number" id="stepCount" value="30" min="5" max="500" step="5" /></label>
+              <button class="btn btn-sm" id="btnApplySteps">Применить</button>
+              <button class="btn btn-sm" id="btnAllSteps">Все точки</button>
+            </div>
+            <div class="table-wrap big-table">
+              <table class="data-table" id="historyTable">
+                <thead>
+                  <tr>
+                    <th>t, с</th><th>T, °C</th><th title="Аустенит / Остаточный аустенит (AU)">AU (γ), %</th><th>PF, %</th><th>PE, %</th>
+                    <th>GB, %</th><th>UB, %</th><th>AF, %</th><th>M, %</th><th>C<sub>γ</sub>, %</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: CCT DIAGRAM (works independently of single simulation) -->
+      <div id="tabCct" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>ССТ диаграмма (термокинетическая диаграмма распада аустенита)</h3>
+          </div>
+          <div class="cct-controls">
+            <label style="flex:1;min-width:240px;">Скорости охлаждения (°C/с, через запятую):
+              <input type="text" id="cctRatesInput" value="0.3, 1, 3, 5, 10, 20, 40, 80" />
+            </label>
+            <label>Ось X:
+              <select id="cctXScale">
+                <option value="logarithmic">Логарифмическая (log10)</option>
+                <option value="linear">Линейная (обычная)</option>
+              </select>
+            </label>
+            <button class="btn btn-primary" id="btnRunCct">
+              <span id="cctRunLabel">Построить ССТ диаграмму</span>
+              <span id="cctSpinner" class="spinner hidden"></span>
+            </button>
+          </div>
+          <div class="cct-controls" style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);">
+            <label style="min-width:210px;">Добавить свою скорость (°C/с):
+              <input type="text" id="cctAddRateInput" placeholder="например: 2.5 или 0.5, 15" />
+            </label>
+            <button class="btn btn-outline" id="btnAddCctRate">
+              <span>+ Добавить и рассчитать</span>
+              <span id="cctAddSpinner" class="spinner hidden spinner-dark"></span>
+            </button>
+          </div>
+          <div id="cctStatus" class="status-bar" style="text-align:left;margin-bottom:8px;">Использует текущий химсостав, D<sub>γ0</sub>, T<sub>нач</sub> и T<sub>кон</sub> из левой панели.</div>
+        </div>
+
+        <div id="cctResults" class="hidden">
+          <div class="card">
+            <h3>Температура — Время (ССТ диаграмма)</h3>
+            <div class="chart-box chart-box-lg">
+              <canvas id="cctTimeChart"></canvas>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Температура — Скорость охлаждения</h3>
+            <div class="chart-box chart-box-lg">
+              <canvas id="cctRateChart"></canvas>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Сводная таблица по скоростям охлаждения</h3>
+            <div class="table-wrap">
+              <table class="data-table" id="cctTable">
+                <thead>
+                  <tr>
+                    <th>v, °C/с</th><th>t<sub>охл</sub>, с</th>
+                    <th>T<sub>PF</sub></th><th>T<sub>PE</sub></th><th>T<sub>B</sub></th><th>T<sub>M</sub></th><th>T<sub>99%</sub></th>
+                    <th>PF%</th><th>PE%</th><th>GB%</th><th>UB%</th><th>M%</th>
+                    <th>HV</th><th>σ<sub>0.2</sub></th><th>σ<sub>B</sub></th>
+                    <th class="no-print"></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: REAL EXPERIMENTAL CCT -->
+      <div id="tabRealCct" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Реальное ССТ стали (экспериментальные / табличные данные)</h3>
+          </div>
+          <div class="cct-controls">
+            <input type="file" id="fileRealCctInput" accept=".csv,.txt,.tsv" class="hidden" />
+            <button class="btn btn-primary" id="btnLoadRealCct">Загрузить данные</button>
+            <button class="btn btn-outline" id="btnLoadSampleRealCct">Загрузить данные стали (пример)</button>
+            <button class="btn btn-sm hidden" id="btnResetRealCctPoints">Восстановить все точки</button>
+            <label>T<sub>нач</sub> (°C):
+              <input type="number" id="realCctStartT" value="950" min="500" max="1350" step="10" style="width:90px;" />
+            </label>
+            <label>Ось X:
+              <select id="realCctXScale">
+                <option value="logarithmic">Логарифмическая (log10)</option>
+                <option value="linear">Линейная (обычная)</option>
+              </select>
+            </label>
+          </div>
+          <div id="realCctStatus" class="status-bar" style="text-align:left;margin-bottom:8px;">
+            Нажмите <b>«Загрузить данные»</b> (CSV/TXT с разделителем <code>;</code>, <code>Tab</code> или <code>,</code>) или загрузите встроенные данные стали.
+          </div>
+          <div class="muted" style="margin-bottom:4px;">Подсказка: чтобы убрать ошибочный выброс (например, при 8 °C/с), просто <b>кликните по точке на графике</b> или по значению в таблице ниже.</div>
+        </div>
+
+        <div id="realCctResults" class="hidden">
+          <div class="card">
+            <h3>Температура — Время (Реальное ССТ)</h3>
+            <div class="chart-box chart-box-lg">
+              <canvas id="realCctTimeChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Температура — Скорость охлаждения (Реальное ССТ)</h3>
+            <div class="chart-box chart-box-lg">
+              <canvas id="realCctRateChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Изменение фазового состава от скорости охлаждения (v)</h3>
+            <div class="chart-box chart-box-md">
+              <canvas id="realPhaseRateChart"></canvas>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <h3>Изменение фазового состава от времени (t<sub>к</sub>)</h3>
+              <div class="chart-box chart-box-md">
+                <canvas id="realPhaseTimeChart"></canvas>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Изменение фазового состава от температуры (T<sub>к</sub>)</h3>
+              <div class="chart-box chart-box-md">
+                <canvas id="realPhaseTempChart"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Механические свойства: прочность (σ<sub>0.2</sub>, σ<sub>B</sub>) и удлинение (A<sub>5</sub>)</h3>
+            <div class="chart-box chart-box-md">
+              <canvas id="realMechStrengthChart"></canvas>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <h3>Твёрдость (HB, HV, HR)</h3>
+              <div class="chart-box chart-box-md">
+                <canvas id="realMechHardnessChart"></canvas>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Ударная вязкость (KCV) и T<sub>в/х</sub></h3>
+              <div class="chart-box chart-box-md">
+                <canvas id="realMechKcvChart"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Загруженные данные реального ССТ</h3>
+            <div class="table-wrap big-table">
+              <table class="data-table" id="realCctTable">
+                <thead>
+                  <tr>
+                    <th>v, °C/с</th><th>t<sub>к</sub>, с</th>
+                    <th>Тн<sub>ф</sub></th><th>Тн<sub>пр</sub></th><th>Тн<sub>б</sub></th><th>Тн<sub>м</sub></th><th>Т<sub>к</sub></th>
+                    <th>ПФ%</th><th>П%</th><th>ГБ%</th><th>БР%</th><th>М%</th><th>АО%</th>
+                    <th>d<sub>з</sub></th><th>d<sub>бб</sub></th>
+                    <th>σ<sub>0.2</sub></th><th>σ<sub>B</sub></th><th>σ<sub>0.2</sub>/σ<sub>B</sub></th><th>A<sub>5</sub>%</th>
+                    <th>HB</th><th>HV</th><th>HR</th>
+                    <th>T<sub>в/х</sub></th><th>KCV+20</th><th>KCV+0</th><th>KCV-20</th><th>KCV-40</th>
+                    <th class="no-print"></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: COMPARE & CALIBRATION -->
+      <div id="tabCompare" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Сравнение расчётного (AusEvol) и реального ССТ + калибровка</h3>
+          </div>
+          <div class="cct-controls">
+            <button class="btn btn-primary" id="btnRunCompareCalc">
+              <span>Рассчитать AusEvol по реальным скоростям</span>
+              <span id="compareSpinner" class="spinner hidden"></span>
+            </button>
+            <button class="btn btn-outline" id="btnCompareLoadSample">Загрузить данные стали (пример)</button>
+            <label>Ось X:
+              <select id="compareXScale">
+                <option value="logarithmic">Логарифмическая (log10)</option>
+                <option value="linear">Линейная (обычная)</option>
+              </select>
+            </label>
+            <label style="flex-direction:row;align-items:center;gap:6px;padding-bottom:6px;cursor:pointer;">
+              <input type="checkbox" id="chkApplyCalibration" />
+              <span>Применить калибровку к расчёту</span>
+            </label>
+            <button class="btn btn-sm" id="btnExportCalibration">Экспорт калибровки (JSON)</button>
+          </div>
+          <div id="compareStatus" class="status-bar" style="text-align:left;margin-bottom:8px;">
+            Загрузите реальные данные во вкладке <b>«Реальное ССТ»</b> (или нажмите <b>«Загрузить данные стали»</b>) и запустите расчёт AusEvol для сравнения.
+          </div>
+        </div>
+
+        <div id="compareResults" class="hidden">
+          <div class="card">
+            <h3>Наложение ССТ: Температура — Время (линии: AusEvol, точки: эксперимент)</h3>
+            <div class="chart-box chart-box-lg">
+              <canvas id="cmpCctTimeChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Наложение ССТ: Температура — Скорость охлаждения (линии: AusEvol, точки: эксперимент)</h3>
+            <div class="chart-box chart-box-lg">
+              <canvas id="cmpCctRateChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Сравнение фазового состава (линии: AusEvol, точки: эксперимент)</h3>
+              <select id="cmpPhaseSelect" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);">
+                <option value="main">Основные фазы (ПФ, П, Б=ГБ+БР, М)</option>
+                <option value="pf">Полигональный феррит (ПФ)</option>
+                <option value="pe">Перлит (П)</option>
+                <option value="gb">Гранулярный бейнит (ГБ)</option>
+                <option value="ub">Верхний / реечный бейнит (БР)</option>
+                <option value="m">Мартенсит (М)</option>
+                <option value="au">Остаточный аустенит (АО)</option>
+              </select>
+            </div>
+            <div class="chart-box chart-box-md">
+              <canvas id="cmpPhasesChart"></canvas>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="card">
+              <h3>Сравнение прочности: σ<sub>0.2</sub> и σ<sub>B</sub></h3>
+              <div class="chart-box chart-box-md">
+                <canvas id="cmpStrengthChart"></canvas>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Сравнение HV и KCV (+20°C / -20°C)</h3>
+              <div class="chart-box chart-box-md">
+                <canvas id="cmpHardnessKcvChart"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Отклонения модели AusEvol и линейная калибровка под реальную сталь</h3>
+            <div class="table-wrap">
+              <table class="data-table" id="cmpMetricsTable">
+                <thead>
+                  <tr>
+                    <th>Параметр</th><th>Точек</th><th>Ср. смещение Δ (расч − реал)</th>
+                    <th>MAE (до кал.)</th><th>RMSE (до кал.)</th>
+                    <th>Калибровка (y<sub>кал</sub> = a·y + b)</th><th>MAE (после кал.)</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Поточечное сравнение по скоростям (формат: Расчёт / Реал)</h3>
+            <div class="table-wrap big-table">
+              <table class="data-table" id="cmpDetailTable">
+                <thead>
+                  <tr>
+                    <th>v, °C/с</th>
+                    <th>Тн<sub>ф</sub></th><th>Тн<sub>пр</sub></th><th>Тн<sub>б</sub></th><th>Тн<sub>м</sub></th><th>Т<sub>к</sub></th>
+                    <th>ПФ%</th><th>Б%</th><th>М%</th>
+                    <th>σ<sub>0.2</sub></th><th>σ<sub>B</sub></th><th>HV</th><th>KCV+20</th><th>KCV-20</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: COMPARE WITH JMATPRO -->
+      <div id="tabJmatPro" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Сравнение расчётных методов: Antigravity (AusEvol) vs JMatPro</h3>
+          </div>
+          <div class="cct-controls">
+            <input type="file" id="fileJmpInput" accept=".csv,.txt,.tsv" class="hidden" />
+            <input type="file" id="fileJmpImageInput" accept="image/*" class="hidden" />
+            <button class="btn btn-outline" id="btnLoadJmpImage">Оцифровать картинку JMatPro</button>
+            <button class="btn btn-outline" id="btnLoadJmpFile">Загрузить CSV/TXT</button>
+            <button class="btn btn-outline" id="btnLoadJmpSample">Пример JMatPro</button>
+            <button class="btn btn-primary" id="btnRunJmpCompare">
+              <span>Рассчитать Antigravity и сравнить</span>
+              <span id="jmpSpinner" class="spinner hidden"></span>
+            </button>
+            <label>Ось X:
+              <select id="jmpXScale">
+                <option value="logarithmic">Логарифмическая (log10)</option>
+                <option value="linear">Линейная (обычная)</option>
+              </select>
+            </label>
+          </div>
+          <div id="jmpStatus" class="status-bar" style="text-align:left;margin-bottom:8px;">
+            Загрузите таблицу JMatPro (CSV/TXT), отредактируйте значения ниже или нажмите <b>«Загрузить пример с графика JMatPro»</b>, затем нажмите <b>«Рассчитать Antigravity и сравнить»</b>.
+          </div>
+
+          <details style="margin-top:8px;">
+            <summary style="cursor:pointer;font-weight:600;color:var(--primary);font-size:13px;">Таблица входных данных JMatPro (можно редактировать и добавлять строки)</summary>
+            <div class="cct-controls" style="margin-top:8px;">
+              <label>T<sub>min</sub> (°C): <input type="number" id="jmpImgTmin" value="0" style="width:72px;" /></label>
+              <label>T<sub>max</sub> (°C): <input type="number" id="jmpImgTmax" value="900" style="width:72px;" /></label>
+              <label>v<sub>min</sub>: <input type="number" id="jmpImgRmin" value="0.001" step="0.001" style="width:76px;" /></label>
+              <label>v<sub>max</sub>: <input type="number" id="jmpImgRmax" value="1000" style="width:76px;" /></label>
+              <label style="flex:1;min-width:200px;">Скорости для оцифровки:
+                <input type="text" id="jmpImgRates" value="0.01, 0.03, 0.1, 0.2, 0.3, 0.5, 1, 2, 3, 5, 10, 20, 30, 50, 100" />
+              </label>
+            </div>
+            <div class="cct-controls" style="margin-top:8px;">
+              <label>Ae3 JMatPro (°C): <input type="number" id="jmpAe3" value="824.4" step="0.1" style="width:90px;" /></label>
+              <label>Ae1 JMatPro (°C): <input type="number" id="jmpAe1" value="702.7" step="0.1" style="width:90px;" /></label>
+              <label>T<sub>ауст</sub> JMatPro (°C): <input type="number" id="jmpStartT" value="860" step="10" style="width:90px;" /></label>
+              <button class="btn btn-sm" id="btnAddJmpRow">+ Добавить скорость</button>
+            </div>
+            <div class="table-wrap small-table" style="max-height:260px;">
+              <table class="data-table" id="jmpInputTable">
+                <thead>
+                  <tr>
+                    <th>v, °C/с</th><th>Ferrite (1%)</th><th>Pearlite (1%)</th><th>Bainite (1%)</th>
+                    <th>Ms (°C)</th><th>M50% (°C)</th><th>M90% (°C)</th><th>HV</th>
+                    <th class="no-print"></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+
+        <div id="jmpResults" class="hidden">
+          <div class="card">
+            <h3>ССТ: Температура — Время (Antigravity линии vs JMatPro точки)</h3>
+            <div class="chart-box chart-box-lg">
+              <canvas id="jmpCctTimeChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>ССТ: Температура — Скорость охлаждения (Antigravity vs JMatPro)</h3>
+            <div class="chart-box chart-box-lg">
+              <canvas id="jmpCctRateChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Сравнение твёрдости HV (Antigravity vs JMatPro)</h3>
+            <div class="chart-box chart-box-md">
+              <canvas id="jmpHvChart"></canvas>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Сводка расхождений (Antigravity − JMatPro)</h3>
+            <div class="table-wrap">
+              <table class="data-table" id="jmpMetricsTable">
+                <thead>
+                  <tr>
+                    <th>Параметр</th><th>Совпавших точек</th><th>Ср. разница Δ (AG − JMatPro)</th><th>MAE</th><th>RMSE</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Поточечное сравнение по скоростям (формат: Antigravity / JMatPro)</h3>
+            <div class="table-wrap big-table">
+              <table class="data-table" id="jmpDetailTable">
+                <thead>
+                  <tr>
+                    <th>v, °C/с</th><th>Ferrite (1%)</th><th>Pearlite (1%)</th><th>Bainite (1%)</th>
+                    <th>Ms (°C)</th><th>HV</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=20261218_12"></script>
+</body>
+</html>
